@@ -1,0 +1,8 @@
+{
+  "running": true,
+  "status": "Monitoring closed 15m candles",
+  "last_signal_candle": 1785174300000,
+  "last_action": "No Fibonacci signal on the latest closed candle pair.",
+  "updated_at": 1785175202131,
+  "error": null
+}

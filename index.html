@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AetherForge Binance Pro · Real API Algo Trading</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            void: { 950: '#05070d', 900: '#0a0f1a', 800: '#0f1626', 700: '#162033' },
+            neon: { mint: '#34d399', cyan: '#22d3ee', violet: '#a78bfa', rose: '#fb7185', amber: '#fbbf24' }
+          },
+          fontFamily: {
+            sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'monospace']
+          },
+          boxShadow: {
+            glass: '0 8px 32px rgba(0,0,0,0.35)',
+            glow: '0 0 40px rgba(34,211,238,0.12)'
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="bg-void-950 text-slate-100 min-h-screen antialiased">
+  <div class="bg-orbs" aria-hidden="true"></div>
+  <div class="noise" aria-hidden="true"></div>
+
+  <!-- Top bar -->
+  <header class="sticky top-0 z-50 border-b border-white/5 bg-void-950/70 backdrop-blur-xl">
+    <div class="max-w-[1800px] mx-auto px-3 sm:px-5 py-3 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="logo-mark shrink-0">AF</div>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight truncate">AetherForge Binance Pro</h1>
+            <span id="modeBadge" class="badge badge-amber">BINANCE REAL API</span>
+            <span id="liveBadge" class="badge badge-mint">CONNECTED</span>
+          </div>
+          <p class="text-[11px] text-slate-400 truncate">Real-time Futures API · Top 10 Strategy Rotation · Small Lot Live Execution</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div class="chip"><span class="k">Refresh</span><span id="lastRefresh" class="v mono">—</span></div>
+        <div class="chip"><span class="k">Latency</span><span id="latency" class="v mono">—</span></div>
+        <div class="chip"><span class="k">Stream</span><span id="streamState" class="v mono">idle</span></div>
+        <button id="refreshBtn" class="btn-primary" type="button"><span class="pulse-dot"></span>Sync</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1800px] mx-auto px-3 sm:px-5 py-4 space-y-4 relative z-10">
+    <div id="bootStatus" class="boot">Connecting to Binance Futures API…</div>
+
+    <!-- Real Account Profile & Market Strip -->
+    <section class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
+      <!-- Real Account Profile Card -->
+      <article class="glass p-4 col-span-2 border-l-4 border-amber-400">
+        <div class="flex justify-between items-start mb-2">
+          <div>
+            <p class="label font-bold text-amber-400">BINANCE FUTURES ACCOUNT</p>
+            <p id="accWalletBal" class="text-2xl font-bold mono tracking-tight text-white">$— USDT</p>
+          </div>
+          <span id="accCanTradeBadge" class="badge badge-mint">CAN TRADE: YES</span>
+        </div>
+        <div class="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-white/10 text-xs">
+          <div>
+            <span class="text-slate-400 block">Available</span>
+            <span id="accAvailBal" class="mono font-semibold text-slate-200">$—</span>
+          </div>
+          <div>
+            <span class="text-slate-400 block">Margin Bal</span>
+            <span id="accMarginBal" class="mono font-semibold text-slate-200">$—</span>
+          </div>
+          <div>
+            <span class="text-slate-400 block">Unrealized PnL</span>
+            <span id="accUnrealizedPnl" class="mono font-semibold text-neon-mint">$—</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Market Ticker -->
+      <article class="glass p-4 col-span-2 md:col-span-1 xl:col-span-2">
+        <div class="flex justify-between gap-3">
+          <div>
+            <p class="label">BTCUSDT PERPETUAL</p>
+            <p id="lastPrice" class="text-3xl font-bold mono tracking-tight num">—</p>
+            <p id="priceChange" class="text-sm mt-1 font-medium">—</p>
+          </div>
+          <div class="text-right text-xs text-slate-400 space-y-1">
+            <div>H <span id="dayHigh" class="mono text-slate-200">—</span></div>
+            <div>L <span id="dayLow" class="mono text-slate-200">—</span></div>
+            <div>Vol <span id="volume" class="mono text-slate-200">—</span></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Stats -->
+      <article class="glass p-4"><p class="label">AI Top Score</p><p id="topScore" class="stat num">—</p><p id="bestStrategy" class="sub truncate">—</p></article>
+      <article class="glass p-4"><p class="label">Regime</p><p id="regimeLabel" class="stat text-neon-cyan text-xl">—</p><p id="regimeBias" class="sub">—</p></article>
+    </section>
+
+    <section class="glass p-4 sm:p-5 border-l-4 border-amber-400">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div class="flex flex-wrap items-center gap-2 mb-1">
+            <span class="badge badge-amber font-bold">AUTOMATION MASTER CONTROLS</span>
+            <span id="liveTradingState" class="badge badge-muted">LIVE TRADING OFF</span>
+            <span id="allStrategiesState" class="badge badge-muted">ALL STRATEGIES OFF</span>
+          </div>
+          <p class="text-xs text-slate-300">Both controls must be ON before any strategy can start. Turning either OFF stops new bot entries but keeps exchange-side SL/TP protection active.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="btnToggleLiveTrading" class="px-5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition-all">ENABLE LIVE TRADING</button>
+          <button id="btnToggleAllStrategies" class="px-5 py-2 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-sm transition-all">ENABLE ALL STRATEGIES</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Manual orders are disabled so only the guarded strategy can submit orders. -->
+    <section class="glass p-4 sm:p-5 border-l-4 border-amber-400">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2 mb-1">
+            <span id="liveTradingBadge" class="badge badge-amber font-bold">MANUAL ORDERS DISABLED</span>
+            <span class="badge badge-amber font-mono">SAFETY LOT: 0.001 BTC (~$6.70 Margin)</span>
+          </div>
+          <p id="liveTradingText" class="text-xs text-slate-300">Manual orders are disabled so only the guarded Fibonacci strategy can trade.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-2 bg-void-900/80 px-3 py-1.5 rounded-lg border border-white/10">
+            <label for="liveOrderQty" class="text-xs text-slate-400">Qty (BTC):</label>
+            <input id="liveOrderQty" type="number" step="0.001" min="0.001" value="0.001" class="w-20 bg-transparent text-white font-mono text-sm font-bold focus:outline-none" />
+          </div>
+          <button id="btnLiveLong" class="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-sm shadow-glow transition-all">
+            BUY / LONG (0.001 BTC)
+          </button>
+          <button id="btnLiveShort" class="px-5 py-2 rounded-lg bg-rose-500 hover:bg-rose-400 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm shadow-glow transition-all">
+            SELL / SHORT (0.001 BTC)
+          </button>
+        </div>
+      </div>
+      <div id="liveOrderFeedback" class="mt-3 hidden p-3 rounded-lg text-xs font-mono"></div>
+    </section>
+
+    <section class="glass p-4 sm:p-5 border-l-4 border-cyan-400">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2 mb-1">
+            <span class="badge badge-cyan font-bold">FIBONACCI 0 / 0.5 / 1 BOT</span>
+            <span id="fibBotStatus" class="badge badge-muted">STOPPED</span>
+          </div>
+          <p class="text-xs text-slate-300">BTCUSDT Futures · Hedge mode · 15m closed candles · $1 margin · 20× leverage · exchange-side SL/TP.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="btnFibonacciStart" class="px-5 py-2 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-sm transition-all">START BOT</button>
+          <button id="btnFibonacciStop" disabled class="px-5 py-2 rounded-lg bg-rose-500 hover:bg-rose-400 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm transition-all">STOP BOT</button>
+        </div>
+      </div>
+      <div id="fibBotAction" class="mt-3 text-xs font-mono text-slate-400">Waiting for status…</div>
+    </section>
+
+    <!-- AI recommendation -->
+    <section class="glass p-4 sm:p-5 rec-panel">
+      <div class="flex flex-col lg:flex-row lg:items-start gap-4">
+        <div class="flex-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 mb-2">
+            <span class="badge badge-cyan">TOP BACKTESTED STRATEGY</span>
+            <span id="recProd" class="badge badge-muted">—</span>
+            <span id="recRisk" class="badge badge-muted">—</span>
+          </div>
+          <h2 id="recName" class="text-xl sm:text-2xl font-bold tracking-tight">—</h2>
+          <p id="recWhy" class="mt-2 text-sm text-slate-300 leading-relaxed">Waiting for live evaluation…</p>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full lg:w-auto lg:min-w-[28rem]">
+          <div class="metric-box"><div class="k">Score</div><div id="recScore" class="v num">—</div></div>
+          <div class="metric-box"><div class="k">Probability</div><div id="recProb" class="v num">—</div></div>
+          <div class="metric-box"><div class="k">Confidence</div><div id="recConf" class="v num">—</div></div>
+          <div class="metric-box"><div class="k">HTF Align</div><div id="recMtf" class="v num">—</div></div>
+        </div>
+      </div>
+      <div class="mt-4">
+        <div class="flex justify-between text-[11px] text-slate-400 mb-1"><span>Confidence gauge</span><span id="recConfLbl">—</span></div>
+        <div class="gauge"><span id="recGauge"></span></div>
+      </div>
+    </section>
+
+    <!-- Chart + side -->
+    <section class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+      <article class="glass p-3 sm:p-4 xl:col-span-2">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+          <div>
+            <h2 class="panel-title">Market Structure Chart</h2>
+            <p class="panel-sub">Candles · S/R · OB · FVG · liquidity · strategy trades</p>
+          </div>
+          <div id="tfBar" class="tf-bar" role="tablist" aria-label="Timeframes"></div>
+        </div>
+        <div class="chart-shell">
+          <canvas id="chartCanvas"></canvas>
+          <div id="chartMeta" class="chart-meta"></div>
+        </div>
+      </article>
+
+      <!-- Side detail panel -->
+      <article class="glass p-4 space-y-4">
+        <div>
+          <h2 class="panel-title">Strategy Deep Dive</h2>
+          <p class="panel-sub">Select a strategy from the leaderboard to inspect signals and parameters</p>
+        </div>
+        <div id="detailContainer" class="space-y-4">
+          <p class="text-slate-400 text-sm italic">Loading strategy data…</p>
+        </div>
+      </article>
+    </section>
+
+    <!-- Leaderboard -->
+    <section class="glass p-4 sm:p-5">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+        <div>
+          <h2 class="panel-title">Top 10 Backtested Strategy Leaderboard</h2>
+          <p class="panel-sub">Ranked by performance metrics, win rate, profit factor, and AI confidence score</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <input id="searchStrats" type="search" placeholder="Filter strategy…" class="input-text w-48 text-xs" />
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="table-custom w-full text-left">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Strategy</th>
+              <th>Family</th>
+              <th>Win Rate</th>
+              <th>Profit Factor</th>
+              <th>Net Return</th>
+              <th>Max DD</th>
+              <th>Score</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardBody">
+            <tr><td colspan="9" class="p-4 text-center text-slate-400">Loading leaderboard…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div id="toast" class="toast hidden" role="alert"></div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
