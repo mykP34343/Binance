@@ -25,7 +25,7 @@ BASE_URL = "https://fapi.binance.com"
 
 def env_value(env: dict, name: str) -> str:
     """Read an env value, accepting the optional quotes commonly used in .env files."""
-    value = env.get(name, "") or os.getenv(name, "")
+    value = os.getenv(name, "") or env.get(name, "")
     return value.strip().strip('"').strip("'")
 
 
