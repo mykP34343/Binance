@@ -117,10 +117,10 @@ def get_real_account_info() -> dict:
         return {
             "ok": False,
             "can_trade": False,
-            "total_wallet_balance": "10000.00",
-            "available_balance": "10000.00",
+            "total_wallet_balance": "0.00",
+            "available_balance": "0.00",
             "unrealized_pnl": "0.00",
-            "margin_balance": "10000.00",
+            "margin_balance": "0.00",
             "positions": [],
             "error_detail": res,
         }

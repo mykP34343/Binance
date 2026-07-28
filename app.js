@@ -221,17 +221,27 @@ function renderAll() {
     }
     if ($("accCanTradeBadge")) {
       const can = acc.can_trade;
-      $("accCanTradeBadge").textContent = `CAN TRADE: ${can ? "YES" : "NO"}`;
-      $("accCanTradeBadge").className = `badge ${can ? "badge-mint" : "badge-rose"}`;
+      if (acc.ok === false) {
+        const errMsg = acc.error_detail?.message || "BINANCE DISCONNECTED";
+        $("accCanTradeBadge").textContent = `STATUS: ${errMsg.includes("not set") ? "API KEYS MISSING IN RENDER" : "NOT CONNECTED"}`;
+        $("accCanTradeBadge").className = `badge badge-rose font-bold`;
+      } else {
+        $("accCanTradeBadge").textContent = `CAN TRADE: ${can ? "YES" : "NO"}`;
+        $("accCanTradeBadge").className = `badge ${can ? "badge-mint" : "badge-rose"}`;
+      }
     }
     if ($("liveTradingBadge")) {
       $("liveTradingBadge").textContent = liveTradingEnabled ? "LIVE TRADING ACTIVE" : "LIVE TRADING OFF";
       $("liveTradingBadge").className = `badge ${liveTradingEnabled ? "badge-mint font-bold" : "badge-amber font-bold"}`;
     }
     if ($("liveTradingText")) {
-      $("liveTradingText").textContent = liveTradingEnabled 
-        ? "Live order execution and Fibonacci strategy bot are active."
-        : "Click 'ENABLE LIVE TRADING' above to unlock order execution.";
+      if (acc.ok === false && acc.error_detail?.message) {
+        $("liveTradingText").textContent = `⚠️ Binance API Error: ${acc.error_detail.message}. Please set BINANCE_API_KEY and BINANCE_API_SECRET in Render Dashboard -> Environment.`;
+      } else {
+        $("liveTradingText").textContent = liveTradingEnabled 
+          ? "Live order execution and Fibonacci strategy bot are active."
+          : "Click 'ENABLE LIVE TRADING' above to unlock order execution.";
+      }
     }
     [$("btnLiveLong"), $("btnLiveShort")].forEach((button) => {
       if (button) button.disabled = !liveTradingEnabled;
