@@ -1,5 +1,5 @@
 app = 'binance-z8ysta'
-primary_region = 'sin'
+primary_region = 'fra'
 
 [build]
   dockerfile = 'Dockerfile'
