@@ -1662,8 +1662,8 @@ def _acquire_pid_lock(path: Path) -> None:
 
 
 def main():
-    port = int(os.getenv("PORT", 8000))
-    host = os.getenv("HOST", "127.0.0.1")
+    port = int(os.getenv("PORT", 8080 if os.getenv("FLY_APP_NAME") else 8000))
+    host = os.getenv("HOST", "0.0.0.0" if os.getenv("FLY_APP_NAME") else "127.0.0.1")
     _acquire_pid_lock(PID_LOCK_FILE)
     server = QuietThreadingHTTPServer((host, port), Handler)
     try:
