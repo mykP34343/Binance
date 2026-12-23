@@ -26,8 +26,21 @@ class PositionManager:
                     p = self.exchange.position(symbol)
             else:
                 p = self.exchange.position(symbol)
-        except Exception:
-            return None
+        except Exception as exc:
+            raise RuntimeError(f"position lookup failed for {symbol}: {exc}") from exc
+        if isinstance(p, list):
+            matching = [
+                item for item in p
+                if isinstance(item, dict)
+                and item.get("symbol", symbol) == symbol
+                and float(item.get("positionAmt", 0) or 0) != 0
+                and (side is None or item.get("positionSide") == side)
+            ]
+            if len(matching) > 1:
+                raise RuntimeError(f"multiple positions returned for {symbol} {side or 'account'}")
+            p = matching[0] if matching else {"symbol": symbol, "positionAmt": "0"}
+        if not isinstance(p, dict) or p.get("error"):
+            raise RuntimeError(f"position lookup returned invalid state for {symbol}: {p!r}")
         amt = float(p.get("positionAmt", 0) or 0)
         pos_side = p.get("positionSide") or ("LONG" if amt > 0 else "SHORT")
         if side and pos_side != side:

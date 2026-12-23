@@ -51,6 +51,19 @@ class PostgresStateStore:
                     unrealized_pnl DOUBLE PRECISION, payload JSONB,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 );
+                CREATE TABLE IF NOT EXISTS strategy_positions (
+                    symbol TEXT NOT NULL, strategy_id TEXT NOT NULL, side TEXT NOT NULL,
+                    quantity DOUBLE PRECISION NOT NULL, entry_price DOUBLE PRECISION NOT NULL,
+                    mark_price DOUBLE PRECISION NOT NULL, unrealized_pnl DOUBLE PRECISION NOT NULL,
+                    payload JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    PRIMARY KEY (symbol, strategy_id)
+                );
+                CREATE TABLE IF NOT EXISTS paper_accounts (
+                    account_id TEXT PRIMARY KEY, starting_equity DOUBLE PRECISION NOT NULL,
+                    realized_pnl DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    fees_paid DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                );
                 CREATE TABLE IF NOT EXISTS ai_predictions (
                     id BIGSERIAL PRIMARY KEY, symbol TEXT NOT NULL, signal TEXT NOT NULL,
                     confidence DOUBLE PRECISION, model_version TEXT, payload JSONB,
@@ -81,6 +94,11 @@ class PostgresStateStore:
                     flag TEXT PRIMARY KEY, value TEXT NOT NULL,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 );
+                CREATE TABLE IF NOT EXISTS strategy_state (
+                    strategy_id TEXT PRIMARY KEY,
+                    state_json JSONB NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                );
                 CREATE INDEX IF NOT EXISTS idx_trades_symbol ON trades(symbol);
                 CREATE INDEX IF NOT EXISTS idx_trades_status ON trades(status);
                 CREATE INDEX IF NOT EXISTS idx_orders_symbol ON orders(symbol);
@@ -91,6 +109,8 @@ class PostgresStateStore:
             for statement in schema.split(";"):
                 if statement.strip():
                     connection.execute(statement)
+            from .migrations import apply_postgres_migrations
+            apply_postgres_migrations(connection)
 
     @staticmethod
     def _json(payload: Any) -> Any:
@@ -156,6 +176,170 @@ class PostgresStateStore:
                     order["symbol"], order["strategy_id"], order["side"], order["type"],
                     order.get("requested_qty"), order.get("filled_qty", 0), order.get("price"),
                     order.get("status", "UNKNOWN"), self._jsonb(order_payload),
+                ),
+            )
+
+    def initialize_paper_account(self, account_id: str, starting_equity: float) -> dict[str, Any]:
+        if not account_id or starting_equity <= 0:
+            raise ValueError("paper account requires an id and positive starting equity")
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO paper_accounts(account_id,starting_equity) VALUES (%s,%s) "
+                "ON CONFLICT(account_id) DO NOTHING",
+                (account_id, starting_equity),
+            )
+        account = self.paper_account(account_id)
+        if account is None:
+            raise RuntimeError("paper account initialization could not be verified")
+        return account
+
+    def paper_account(self, account_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT account_id,starting_equity,realized_pnl,fees_paid,updated_at "
+                "FROM paper_accounts WHERE account_id=%s",
+                (account_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_paper_account(
+        self, account_id: str, *, realized_delta: float, fees_delta: float,
+    ) -> None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "UPDATE paper_accounts SET realized_pnl=realized_pnl+%s,fees_paid=fees_paid+%s,"
+                "updated_at=now() WHERE account_id=%s RETURNING account_id",
+                (realized_delta, fees_delta, account_id),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError(f"paper account {account_id!r} is not initialized")
+
+    def save_position(self, position: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO positions(symbol,strategy_id,quantity,side,entry_price,mark_price,unrealized_pnl) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(symbol) DO UPDATE SET "
+                "strategy_id=excluded.strategy_id,quantity=excluded.quantity,side=excluded.side,"
+                "entry_price=excluded.entry_price,mark_price=excluded.mark_price,"
+                "unrealized_pnl=excluded.unrealized_pnl,updated_at=now()",
+                (
+                    position["symbol"], position.get("strategy_id"), position["quantity"],
+                    position["side"], position["entry_price"], position["mark_price"],
+                    position["unrealized_pnl"],
+                ),
+            )
+
+    def position_for(self, symbol: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT symbol,strategy_id,quantity,side,entry_price,mark_price,unrealized_pnl "
+                "FROM positions WHERE symbol=%s",
+                (symbol,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def strategy_position_for(self, symbol: str, strategy_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM strategy_positions WHERE symbol=%s AND strategy_id=%s",
+                (symbol, strategy_id),
+            ).fetchone()
+            return self._json(row["payload"]) if row else None
+
+    def strategy_positions_for(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        query = "SELECT payload FROM strategy_positions"
+        params: tuple[Any, ...] = ()
+        if symbol:
+            query += " WHERE symbol=%s"
+            params = (symbol,)
+        with self._connect() as connection:
+            return [self._json(row["payload"]) for row in connection.execute(query, params)]
+
+    def save_strategy_position(self, position: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO strategy_positions(symbol,strategy_id,side,quantity,entry_price,mark_price,unrealized_pnl,payload) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(symbol,strategy_id) DO UPDATE SET "
+                "side=excluded.side,quantity=excluded.quantity,entry_price=excluded.entry_price,"
+                "mark_price=excluded.mark_price,unrealized_pnl=excluded.unrealized_pnl,"
+                "payload=excluded.payload,updated_at=now()",
+                (
+                    position["symbol"], position["strategy_id"], position["side"],
+                    position["quantity"], position["entry_price"], position["mark_price"],
+                    position["unrealized_pnl"], self._jsonb(self._plain(position)),
+                ),
+            )
+
+    def delete_strategy_position(self, symbol: str, strategy_id: str) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "DELETE FROM strategy_positions WHERE symbol=%s AND strategy_id=%s",
+                (symbol, strategy_id),
+            )
+
+    def delete_position(self, symbol: str) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM positions WHERE symbol=%s", (symbol,))
+
+    def commit_paper_fill(
+        self, order: dict[str, Any], position: dict[str, Any] | None,
+        account_id: str, *, realized_delta: float, fees_delta: float,
+        strategy_position: dict[str, Any] | None = None,
+    ) -> None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "UPDATE paper_accounts SET realized_pnl=realized_pnl+%s,fees_paid=fees_paid+%s,"
+                "updated_at=now() WHERE account_id=%s RETURNING account_id",
+                (realized_delta, fees_delta, account_id),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError(f"paper account {account_id!r} is not initialized")
+            if position is None:
+                connection.execute("DELETE FROM positions WHERE symbol=%s", (order["symbol"],))
+            else:
+                connection.execute(
+                    "INSERT INTO positions(symbol,strategy_id,quantity,side,entry_price,mark_price,unrealized_pnl) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(symbol) DO UPDATE SET "
+                    "strategy_id=excluded.strategy_id,quantity=excluded.quantity,side=excluded.side,"
+                    "entry_price=excluded.entry_price,mark_price=excluded.mark_price,"
+                    "unrealized_pnl=excluded.unrealized_pnl,updated_at=now()",
+                    (
+                        position["symbol"], position.get("strategy_id"), position["quantity"],
+                        position["side"], position["entry_price"], position["mark_price"],
+                        position["unrealized_pnl"],
+                    ),
+                )
+            if strategy_position is None:
+                connection.execute(
+                    "DELETE FROM strategy_positions WHERE symbol=%s AND strategy_id=%s",
+                    (order["symbol"], order["strategy_id"]),
+                )
+            else:
+                connection.execute(
+                    "INSERT INTO strategy_positions(symbol,strategy_id,side,quantity,entry_price,mark_price,unrealized_pnl,payload) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(symbol,strategy_id) DO UPDATE SET "
+                    "side=excluded.side,quantity=excluded.quantity,entry_price=excluded.entry_price,"
+                    "mark_price=excluded.mark_price,unrealized_pnl=excluded.unrealized_pnl,"
+                    "payload=excluded.payload,updated_at=now()",
+                    (
+                        strategy_position["symbol"], strategy_position["strategy_id"],
+                        strategy_position["side"], strategy_position["quantity"],
+                        strategy_position["entry_price"], strategy_position["mark_price"],
+                        strategy_position["unrealized_pnl"],
+                        self._jsonb(self._plain(strategy_position)),
+                    ),
+                )
+            connection.execute(
+                "INSERT INTO orders(order_id,client_order_id,trade_id,symbol,strategy_id,side,type,requested_qty,filled_qty,price,status,payload) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT(client_order_id) DO UPDATE SET order_id=excluded.order_id,"
+                "trade_id=excluded.trade_id,status=excluded.status,filled_qty=excluded.filled_qty,"
+                "price=excluded.price,payload=excluded.payload,updated_at=now()",
+                (
+                    order["order_id"], order["client_order_id"], order.get("trade_id"),
+                    order["symbol"], order["strategy_id"], order["side"], order["type"],
+                    order.get("requested_qty"), order.get("filled_qty"), order.get("price"),
+                    order.get("status"), self._jsonb(self._plain(order)),
                 ),
             )
 
@@ -331,3 +515,75 @@ class PostgresStateStore:
         with self._connect() as connection:
             row = connection.execute("SELECT value FROM trading_flags WHERE flag=%s", (flag,)).fetchone()
             return row["value"] if row else default
+
+    def get_strategy_state(self, strategy_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT state_json FROM strategy_state WHERE strategy_id=%s",
+                (strategy_id,),
+            ).fetchone()
+            return self._json(row["state_json"]) if row else None
+
+    def set_strategy_state(self, strategy_id: str, state: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO strategy_state(strategy_id, state_json, updated_at) VALUES (%s,%s,now()) "
+                "ON CONFLICT(strategy_id) DO UPDATE SET state_json=excluded.state_json, updated_at=now()",
+                (strategy_id, self._jsonb(self._plain(state))),
+            )
+
+    def record_execution_metric(
+        self,
+        *,
+        strategy_id: str,
+        symbol: str,
+        metric_type: str,
+        amount_usdt: float = 0.0,
+        slippage_bps: float | None = None,
+        trade_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO execution_metrics(strategy_id,symbol,trade_id,metric_type,amount_usdt,slippage_bps,payload) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                (
+                    strategy_id, symbol, trade_id, metric_type,
+                    float(amount_usdt), slippage_bps, self._jsonb(self._plain(payload or {})),
+                ),
+            )
+
+    def execution_metrics_for(
+        self, *, strategy_id: str | None = None, symbol: str | None = None, limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        query = (
+            "SELECT strategy_id,symbol,trade_id,metric_type,amount_usdt,slippage_bps,payload,"
+            "extract(epoch from created_at)::bigint AS created_at FROM execution_metrics"
+        )
+        clauses: list[str] = []
+        params: list[Any] = []
+        if strategy_id:
+            clauses.append("strategy_id=%s")
+            params.append(strategy_id)
+        if symbol:
+            clauses.append("symbol=%s")
+            params.append(symbol)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY id DESC LIMIT %s"
+        params.append(int(limit))
+        with self._connect() as connection:
+            rows = connection.execute(query, params).fetchall()
+            return [
+                {
+                    "strategy_id": r["strategy_id"],
+                    "symbol": r["symbol"],
+                    "trade_id": r["trade_id"],
+                    "metric_type": r["metric_type"],
+                    "amount_usdt": r["amount_usdt"],
+                    "slippage_bps": r["slippage_bps"],
+                    "payload": self._json(r["payload"]),
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]

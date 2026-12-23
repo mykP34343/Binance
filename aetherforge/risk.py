@@ -58,6 +58,38 @@ class RiskEngine:
             return RiskDecision(False, "calculated quantity is zero")
         return RiskDecision(True, "approved", quantity, risk_amount)
 
+    def approve_entry(
+        self, *, strategy_id: str, symbol: str, notional: float,
+        equity: float | None = None, daily_pnl: float = 0.0,
+        current_drawdown_pct: float = 0.0,
+        has_conflicting_position: bool = False,
+    ) -> bool:
+        """Combined fail-closed approval helper across strategies."""
+        if self._blocked:
+            return False
+        if has_conflicting_position:
+            return False
+        if not symbol or not strategy_id or notional <= 0:
+            return False
+        max_dd = float(getattr(self.config, "max_drawdown_halt_pct", 15.0))
+        if max_dd > 0 and current_drawdown_pct >= max_dd:
+            return False
+        if self.config.mode is TradingMode.LIVE:
+            if not _explicit_live_confirmation():
+                return False
+            if strategy_id == "FRIDAY_24H_LONG" and not (
+                getattr(self.config, "strategy2_live_confirmation", False)
+                and getattr(self.config, "strategy2_stop_unvalidated_ack", False)
+            ):
+                return False
+        if equity is not None:
+            if equity <= 0:
+                return False
+            combined_limit = float(getattr(self.config, "combined_max_daily_loss_pct", 2.0)) / 100.0
+            if combined_limit > 0 and daily_pnl <= -(equity * combined_limit):
+                return False
+        return True
+
 
 def _explicit_live_confirmation() -> bool:
     return (

@@ -46,15 +46,27 @@ class AppConfig:
     symbols: tuple[SymbolConfig, ...]
     account_id: str = ""
     database_url: str = ""
+    paper_starting_equity: float = 10000.0
     risk_per_trade: float = 0.01
     daily_loss_limit: float = 0.03
     max_portfolio_risk: float = 0.05
+    max_concurrent_positions: int = 2
     max_daily_trades: int = 20
     max_notional_usdt: float = 1000.0
     data_stale_seconds: int = 120
     max_consecutive_losses: int = 3
     lease_ttl_seconds: int = 30
     lease_heartbeat_seconds: int = 5
+    strategy1_allocation_pct: float = 0.5
+    strategy2_allocation_pct: float = 0.5
+    strategy2_leverage_cap: float = 3.0
+    strategy2_live_confirmation: bool = False
+    strategy2_stop_unvalidated_ack: bool = False
+    combined_max_daily_loss_pct: float = 2.0
+    max_drawdown_halt_pct: float = 15.0
+    recv_window_ms: int = 5000
+    enable_auto_backup: bool = True
+    backup_interval_seconds: int = 3600
 
 
 def load_config() -> AppConfig:
@@ -64,15 +76,27 @@ def load_config() -> AppConfig:
         symbols=(SymbolConfig("XRPUSDT", STRATEGY_ID, "15m"),),
         account_id=env_value("TRADING_ACCOUNT_ID", ""),
         database_url=env_value("DATABASE_URL", ""),
+        paper_starting_equity=float(env_value("PAPER_INITIAL_EQUITY", "10000")),
         risk_per_trade=float(env_value("RISK_PER_TRADE", "0.01")),
         daily_loss_limit=float(env_value("DAILY_LOSS_LIMIT", "0.03")),
         max_portfolio_risk=float(env_value("MAX_PORTFOLIO_RISK", "0.05")),
+        max_concurrent_positions=int(env_value("MAX_CONCURRENT_POSITIONS", "2")),
         max_daily_trades=int(env_value("MAX_DAILY_TRADES", "20")),
         max_notional_usdt=float(env_value("MAX_NOTIONAL_USDT", "1000")),
         data_stale_seconds=int(env_value("DATA_STALE_SECONDS", "120")),
         max_consecutive_losses=int(env_value("MAX_CONSECUTIVE_LOSSES", "3")),
         lease_ttl_seconds=int(env_value("LEASE_TTL_SECONDS", "30")),
         lease_heartbeat_seconds=int(env_value("LEASE_HEARTBEAT_SECONDS", "5")),
+        strategy1_allocation_pct=float(env_value("STRATEGY1_ALLOCATION_PCT", "0.5")),
+        strategy2_allocation_pct=float(env_value("STRATEGY2_ALLOCATION_PCT", "0.5")),
+        strategy2_leverage_cap=float(env_value("STRATEGY2_LEVERAGE_CAP", "3.0")),
+        strategy2_live_confirmation=env_value("STRATEGY2_LIVE_CONFIRMATION", "false").lower() == "true",
+        strategy2_stop_unvalidated_ack=env_value("STRATEGY2_STOP_UNVALIDATED_ACK", "false").lower() == "true",
+        combined_max_daily_loss_pct=float(env_value("COMBINED_MAX_DAILY_LOSS_PCT", "2.0")),
+        max_drawdown_halt_pct=float(env_value("MAX_DRAWDOWN_HALT_PCT", "15.0")),
+        recv_window_ms=int(env_value("BINANCE_RECV_WINDOW_MS", "5000")),
+        enable_auto_backup=env_value("ENABLE_AUTO_BACKUP", "true").lower() == "true",
+        backup_interval_seconds=int(env_value("BACKUP_INTERVAL_SECONDS", "3600")),
     )
 
 

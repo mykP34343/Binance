@@ -80,3 +80,69 @@ class PnlTracker:
         if snapshot.gross_notional > config.max_notional_usdt * 5:
             return False
         return True
+
+    def attribution(
+        self, *, symbol: str | None = None, starting_equity: float = 10000.0,
+    ) -> dict[str, object]:
+        """Per-strategy PnL, win rate, slippage, fee drag, funding, MAE/MFE, and equity curve."""
+        from .validation import compute_trade_metrics
+
+        trades = self._store.all_trades(1000)
+        if symbol:
+            trades = [t for t in trades if t.get("symbol") == symbol]
+        metrics_rows = (
+            self._store.execution_metrics_for(symbol=symbol, limit=2000)
+            if hasattr(self._store, "execution_metrics_for")
+            else []
+        )
+        by_strategy_trades: dict[str, list[dict]] = {}
+        for trade in trades:
+            if trade.get("status") != TradeStatus.CLOSED.value:
+                continue
+            sid = str(trade.get("strategy_id") or "UNKNOWN")
+            by_strategy_trades.setdefault(sid, []).append(trade)
+
+        all_sids = set(by_strategy_trades.keys()) | {str(m.get("strategy_id") or "UNKNOWN") for m in metrics_rows}
+        strategies: dict[str, dict[str, object]] = {}
+        for sid in sorted(all_sids):
+            closed = sorted(
+                by_strategy_trades.get(sid, []),
+                key=lambda t: int((t.get("metadata") or {}).get("closed_at") or 0),
+            )
+            pnls: list[float] = []
+            curve: list[dict[str, object]] = []
+            running_eq = float(starting_equity)
+            fees_total = 0.0
+            maes: list[float] = []
+            mfes: list[float] = []
+            for trade in closed:
+                meta = trade.get("metadata") or {}
+                pnl = float(meta.get("realized_pnl_usdt") or 0.0)
+                pnls.append(pnl)
+                running_eq += pnl
+                curve.append({
+                    "closed_at": int(meta.get("closed_at") or 0),
+                    "equity": round(running_eq, 4),
+                    "pnl": round(pnl, 4),
+                })
+                fees_total += float(meta.get("commission_usdt") or 0.0)
+                if meta.get("mae_usdt") is not None:
+                    maes.append(float(meta["mae_usdt"]))
+                if meta.get("mfe_usdt") is not None:
+                    mfes.append(float(meta["mfe_usdt"]))
+
+            sid_metrics = [m for m in metrics_rows if m.get("strategy_id") == sid]
+            slippages = [float(m["slippage_bps"]) for m in sid_metrics if m.get("slippage_bps") is not None]
+            funding = sum(float(m.get("amount_usdt") or 0.0) for m in sid_metrics if m.get("metric_type") == "FUNDING")
+            metric_fees = sum(float(m.get("amount_usdt") or 0.0) for m in sid_metrics if m.get("metric_type") == "COMMISSION")
+            stats = compute_trade_metrics(pnls, starting_equity=starting_equity)
+            strategies[sid] = {
+                **stats,
+                "avg_slippage_bps": round(sum(slippages) / len(slippages), 3) if slippages else None,
+                "fees_usdt": round(fees_total + metric_fees, 4),
+                "funding_usdt": round(funding, 4),
+                "avg_mae_usdt": round(sum(maes) / len(maes), 4) if maes else None,
+                "avg_mfe_usdt": round(sum(mfes) / len(mfes), 4) if mfes else None,
+                "equity_curve": curve[-100:],
+            }
+        return {"symbol": symbol, "starting_equity": starting_equity, "strategies": strategies}

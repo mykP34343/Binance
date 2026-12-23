@@ -46,12 +46,19 @@ class LiveStrategyService:
         self.fetch_account = fetch_account
         self.fetch_position = fetch_position
         self.fetch_user_trades = fetch_user_trades
+        self.paper_broker = (
+            order_manager.exchange
+            if config.mode is TradingMode.PAPER
+            and getattr(order_manager.exchange, "is_paper_broker", False)
+            else None
+        )
         self.risk_engine = risk_engine or RiskEngine(config)
         self.pnl_tracker = PnlTracker(store)
         self.namespace = f"strategy:{STRATEGY_ID}:{STRATEGY_VERSION}:{config.account_id}"
         self._running = False
         self._thread = None
         self._last_error: str | None = None
+        self._entries_paused = False
         self._strategy = HtfSweepCisdStrategy()
         self._execution: dict[str, Any] = {
             "pending_action": None,
@@ -130,6 +137,7 @@ class LiveStrategyService:
                 break
 
     def start(self) -> None:
+        self._entries_paused = False
         if self._thread and self._thread.is_alive():
             return
         self._running = True
@@ -138,6 +146,30 @@ class LiveStrategyService:
         self.store.record_event("STRATEGY_LOOP_STARTED", {"namespace": self.namespace}, SYMBOL, STRATEGY_ID)
 
     def stop(self) -> None:
+        if self.paper_broker is not None:
+            action = self._execution.get("pending_action")
+            if action and action.get("stage") == "ENTRY_PENDING":
+                order = self.store.order_by_client_id(action.get("client_order_id", ""))
+                if order and order.get("status") in {"RESERVED", "NEW", "PARTIALLY_FILLED", "PENDING_NEW"}:
+                    self.order_manager.cancel(symbol=SYMBOL, order_id=str(order["order_id"]))
+                    self._execution["pending_action"] = None
+                elif order and order.get("status") in {"FILLED", "PARTIALLY_FILLED"}:
+                    self._check_pending_order(action, int(time.time() * 1000))
+                elif order and order.get("status") in {"CANCELED", "REJECTED", "EXPIRED"}:
+                    self._execution["pending_action"] = None
+            elif action and action.get("stage") == "READY":
+                self._execution["pending_action"] = None
+            if action is not None:
+                self._persist_state()
+            if self._execution.get("open_trade") or self.store.position_for(SYMBOL) is not None:
+                self._entries_paused = True
+                self.store.record_event(
+                    "PAPER_ENTRIES_PAUSED",
+                    {"reason": "operator stopped new signals; virtual position protection remains active"},
+                    SYMBOL, STRATEGY_ID,
+                )
+                return
+            self._entries_paused = True
         self._running = False
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=10)
@@ -145,12 +177,22 @@ class LiveStrategyService:
         self.store.record_event("STRATEGY_LOOP_STOPPED", {"namespace": self.namespace}, SYMBOL, STRATEGY_ID)
 
     def status(self) -> dict[str, Any]:
+        thread_running = bool(self._thread and self._thread.is_alive())
+        entries_enabled = (
+            not self._entries_paused
+            and self.runtime.can_enter(SYMBOL)
+        )
         return {
             "strategy_id": STRATEGY_ID,
             "strategy_version": STRATEGY_VERSION,
             "symbol": SYMBOL,
             "timeframe": TIMEFRAME,
-            "running": bool(self._thread and self._thread.is_alive()),
+            "running": thread_running,
+            "entries_paused": self._entries_paused,
+            "signal_processing_status": (
+                "PAUSED" if thread_running and not entries_enabled else
+                "ACTIVE" if thread_running else "OFF"
+            ),
             "last_processed_timestamp": self._strategy.state["last_processed_timestamp"],
             "restored": self._restored,
             "pending_action": self._execution.get("pending_action"),
@@ -166,20 +208,40 @@ class LiveStrategyService:
         latest_close = candles[-1].timestamp + BAR_MILLISECONDS
         if int(time.time() * 1000) - latest_close > BAR_MILLISECONDS + self.config.data_stale_seconds * 1000:
             raise RuntimeError("latest completed candle is stale; new entries are blocked")
-        self._observe_open_trade(candles[-1].timestamp)
-        self._resume_pending_action(candles[-1].timestamp)
-        if not self.runtime.can_enter(SYMBOL):
-            return
         cursor = self._strategy.state["last_processed_timestamp"]
         available = [candle for candle in candles if cursor is None or candle.timestamp > cursor]
         if cursor is not None and available and available[0].timestamp != cursor + BAR_MILLISECONDS:
             raise RuntimeError("market data gap prevents exact strategy resume")
+        if self.paper_broker is not None:
+            action = self._execution.get("pending_action")
+            if action and action.get("stage") == "READY":
+                self._resume_pending_action(
+                    available[0].timestamp if available else candles[-1].timestamp
+                )
+            for candle in available:
+                self.paper_broker.process_candle(candle, SYMBOL)
+                self._observe_open_trade(candle.timestamp)
+                self._resume_pending_action(candle.timestamp)
+                if not self._entries_paused and self.runtime.can_enter(SYMBOL):
+                    self._process_candle(candle, allow_order_submission=True)
+                else:
+                    self._process_candle(
+                        candle, allow_order_submission=False, suppress_signal_execution=True,
+                    )
+            return
+        self._observe_open_trade(candles[-1].timestamp)
+        self._resume_pending_action(candles[-1].timestamp)
+        if not self.runtime.can_enter(SYMBOL):
+            return
         for candle in available:
             self._process_candle(candle, allow_order_submission=True)
             if self._execution.get("pending_action") is not None:
                 break
 
-    def _process_candle(self, candle: Candle, *, allow_order_submission: bool) -> None:
+    def _process_candle(
+        self, candle: Candle, *, allow_order_submission: bool,
+        suppress_signal_execution: bool = False,
+    ) -> None:
         previous_cursor = self._strategy.state["last_processed_timestamp"]
         result = self._strategy.process(candle)
         if result is None:
@@ -205,6 +267,14 @@ class LiveStrategyService:
             },
             strategy_version=STRATEGY_VERSION,
         )
+        if suppress_signal_execution:
+            self.store.record_event(
+                "SIGNAL_BLOCKED",
+                {"signal": signal.__dict__, "reason": "paper entries are paused or the runtime safety gate is closed"},
+                SYMBOL, STRATEGY_ID,
+            )
+            self._persist_state()
+            return
         if self._execution.get("open_trade") or self._execution.get("pending_action"):
             self.store.record_event(
                 "SIGNAL_BLOCKED",
@@ -245,7 +315,8 @@ class LiveStrategyService:
             return
         if not self.runtime.can_enter(SYMBOL):
             raise RuntimeError("new orders blocked by startup, recovery, or persistent halt state")
-        self.lease_manager.assert_owned()
+        if self.config.mode is not TradingMode.PAPER:
+            self.lease_manager.assert_owned()
         signal_data = action["signal"]
         signal = Signal(**signal_data)
         if now_timestamp - signal.candle_timestamp > PEND_EXPIRY * BAR_MILLISECONDS:
@@ -261,17 +332,35 @@ class LiveStrategyService:
         position = self.fetch_position(SYMBOL)
         quantity_on_exchange = self._position_quantity(position)
         if quantity_on_exchange:
+            # Do not enter recovery when another registered strategy (e.g. Strategy 2) owns the position.
+            other_state = (
+                self.store.get_strategy_state("FRIDAY_24H_LONG")
+                if hasattr(self.store, "get_strategy_state")
+                else None
+            )
+            other_active = bool(other_state and (other_state.get("position") or {}).get("active"))
+            if other_active:
+                self.store.record_event(
+                    "SIGNAL_BLOCKED",
+                    {"client_order_id": action["client_order_id"], "reason": "symbol occupied by active FRIDAY_24H_LONG position"},
+                    SYMBOL, STRATEGY_ID,
+                )
+                self._execution["pending_action"] = None
+                self._persist_state()
+                return
             self._enter_recovery("broker position exists without an acknowledged active strategy trade")
             raise RuntimeError("recovery required: unexpected broker position")
         account = self.fetch_account()
         equity = float(account.get("margin_balance") or 0)
         if not account.get("ok") or equity <= 0:
             raise RuntimeError("account equity could not be verified")
+        alloc_pct = float(getattr(self.config, "strategy1_allocation_pct", 1.0))
+        allocated_equity = equity * max(0.0, min(1.0, alloc_pct))
         snapshot = self.pnl_tracker.snapshot(self.config, equity=equity)
         entry_price = float(signal.metadata["entry_price"])
         stop_price = float(signal.metadata["stop_price"])
         risk = self.risk_engine.approve(
-            signal, equity=equity, entry_price=entry_price, stop_price=stop_price,
+            signal, equity=allocated_equity, entry_price=entry_price, stop_price=stop_price,
             open_positions=snapshot.open_positions, daily_pnl=snapshot.daily_realized_pnl,
             daily_trades=snapshot.daily_trade_count, data_fresh=True,
             reconciliation_healthy=True,
@@ -303,7 +392,10 @@ class LiveStrategyService:
             side=signal.side, signal_time=signal.candle_timestamp,
             requested_quantity=quantity, entry_price=entry_price,
             stop_price=stop_price, target_price=signal.metadata["take_profit_prices"][0],
-            metadata={"signal": signal.__dict__, "target_quantities": target_quantities},
+            metadata={
+                "signal": signal.__dict__, "target_quantities": target_quantities,
+                "entry_client_order_id": action["client_order_id"],
+            },
         )
         self.store.save_trade(trade)
         action["stage"] = "ENTRY_SUBMITTING"
@@ -315,9 +407,13 @@ class LiveStrategyService:
             symbol=SYMBOL, side=side, quantity=quantity,
             order_type="MARKET" if is_market else "LIMIT",
             client_order_id=action["client_order_id"], strategy_id=STRATEGY_ID,
-            price=None if is_market else quantize_price(SYMBOL, entry_price),
+            price=(
+                quantize_price(SYMBOL, entry_price)
+                if not is_market or self.config.mode is TradingMode.PAPER else None
+            ),
             time_in_force=None if is_market else "GTC",
             position_side=signal.side,
+            trade_id=action["trade_id"],
         )
         self.store.record_event(
             "ENTRY_ORDER_SUBMITTED",
@@ -339,15 +435,29 @@ class LiveStrategyService:
         trade.exchange_order_id = result.order_id
         trade.filled_quantity = result.filled_quantity
         if result.average_price is not None:
+            ref_entry = float(signal.metadata.get("entry_price") or result.average_price)
+            if ref_entry > 0 and hasattr(self.store, "record_execution_metric"):
+                sign = 1.0 if signal.side == "LONG" else -1.0
+                slip_bps = (result.average_price - ref_entry) / ref_entry * 10000.0 * sign
+                self.store.record_execution_metric(
+                    strategy_id=STRATEGY_ID,
+                    symbol=SYMBOL,
+                    trade_id=trade.trade_id,
+                    metric_type="SLIPPAGE",
+                    slippage_bps=round(slip_bps, 4),
+                    payload={"ref_price": ref_entry, "fill_price": result.average_price, "side": signal.side},
+                )
             trade.entry_price = result.average_price
-        trade.status = TradeStatus.POSITION_VERIFIED
-        self.store.save_trade(trade)
-        side = "SELL" if signal.side == "LONG" else "BUY"
         try:
             if self.config.mode is not TradingMode.PAPER:
                 actual_position = self._position_quantity(self.fetch_position(SYMBOL))
                 if actual_position + 1e-10 < result.filled_quantity:
                     raise RuntimeError("exchange position does not confirm the reported entry fill")
+                trade.status = TradeStatus.POSITION_VERIFIED
+            else:
+                trade.status = TradeStatus.ENTRY_FILLED
+            self.store.save_trade(trade)
+            side = "SELL" if signal.side == "LONG" else "BUY"
             target_quantities = self._target_quantities(
                 result.filled_quantity, signal.metadata["take_profit_prices"]
             )
@@ -358,7 +468,7 @@ class LiveStrategyService:
                 strategy_id=STRATEGY_ID,
                 stop_price=quantize_price(SYMBOL, float(signal.metadata["stop_price"])),
                 position_side=signal.side, close_position=True, is_exit=True,
-                working_type="MARK_PRICE",
+                working_type="MARK_PRICE", trade_id=trade.trade_id,
             )
             targets = [
                 quantize_price(SYMBOL, float(target))
@@ -373,6 +483,7 @@ class LiveStrategyService:
                     order_type="TAKE_PROFIT_MARKET", client_order_id=target_id,
                     strategy_id=STRATEGY_ID, stop_price=float(target),
                     position_side=signal.side, is_exit=True, working_type="MARK_PRICE",
+                    trade_id=trade.trade_id,
                 )
                 target_client_ids.append(target_id)
                 target_order_ids.append(target_result.order_id)
@@ -385,6 +496,8 @@ class LiveStrategyService:
                 "initial_quantity": result.filled_quantity,
                 "entry_price": trade.entry_price, "stop_price": trade.stop_price,
                 "take_profit_prices": targets, "stop_order_id": stop_result.order_id,
+                "entry_order_id": result.order_id,
+                "entry_client_order_id": trade.metadata["entry_client_order_id"],
                 "stop_client_order_id": stop_id,
                 "target_order_ids": target_order_ids,
                 "target_client_order_ids": target_client_ids,
@@ -420,7 +533,7 @@ class LiveStrategyService:
                 quantity=quantity, order_type="MARKET",
                 client_order_id=self._client_order_id(signal.candle_timestamp, "emergency"),
                 strategy_id=STRATEGY_ID, position_side=signal.side,
-                is_exit=True,
+                is_exit=True, trade_id=trade.trade_id,
             )
             if self._position_quantity(self.fetch_position(SYMBOL)) != 0:
                 raise RuntimeError("emergency close was submitted but broker still reports a position")
@@ -471,9 +584,10 @@ class LiveStrategyService:
         self.store.record_event("RECOVERY_MODE_ENTERED", {"reason": reason}, SYMBOL, STRATEGY_ID)
 
     def _check_pending_order(self, action: dict[str, Any], now_timestamp: int) -> None:
-        if not self.runtime.can_enter(SYMBOL):
+        if self.config.mode is not TradingMode.PAPER and not self.runtime.can_enter(SYMBOL):
             return
-        self.lease_manager.assert_owned()
+        if self.config.mode is not TradingMode.PAPER:
+            self.lease_manager.assert_owned()
         order_id = action.get("order_id")
         if not order_id:
             raise RuntimeError("pending limit entry has no persisted exchange order id")
@@ -585,10 +699,12 @@ class LiveStrategyService:
         fills = self.fetch_user_trades(SYMBOL, int(active["signal_timestamp"]))
         protected_client_ids = set(active.get("target_client_order_ids", []))
         protected_client_ids.add(active.get("stop_client_order_id", ""))
+        protected_order_ids = {str(active.get("entry_order_id") or "")}
         protected_order_ids = {
             str(order.get("order_id"))
             for order in self.store.orders_for(SYMBOL)
             if order.get("client_order_id") in protected_client_ids
+            or str(order.get("order_id")) in protected_order_ids
         }
         realized = [
             item for item in fills

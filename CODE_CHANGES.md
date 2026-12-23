@@ -4,10 +4,11 @@ This report documents the code and documentation changes made to the Binance tra
 
 ## Strategy replacement
 
-- Replaced legacy trading strategy usage with the single strategy `HTF_SWEEP_CISD_SAFE`, version `1.0`.
+- Replaced legacy trading strategy usage with **Strategy 1: HTF Sweep CISD** (`HTF_SWEEP_CISD_SAFE`), version `1.0`.
 - Added [aetherforge/htf_sweep_cisd.py](aetherforge/htf_sweep_cisd.py) as the incremental 15-minute XRPUSDT strategy engine.
 - The strategy uses completed 15-minute candles, 4-hour HTF context, sweep and CISD setup logic, score thresholding, 1R/2R/3R targets, 60-bar pending expiry, 20-bar cooldown, and the configured three-consecutive-loss halt.
 - Added persisted strategy snapshots so candle progress and internal strategy state can resume exactly after restart.
+- Added **Strategy 2: Friday 24h Long Research** as an isolated XRPUSDT 1h CSV backtester based on the provided source. It evaluates all 15 stop-loss/continuation configurations from the Strategy 2 tab or CLI and cannot submit orders.
 
 ## Live execution
 
@@ -48,8 +49,10 @@ This report documents the code and documentation changes made to the Binance tra
 - Updated [server.py](server.py) to integrate the replacement strategy, startup coordinator, shared persistence, reconciliation loop, lease manager, and live strategy service.
 - Removed active legacy strategy imports and manual trading paths.
 - Disabled manual order placement, external signal injection, panic-close, and legacy bot endpoints.
-- Blocked `/api/strategy/start` in PAPER mode because a complete paper execution lifecycle is not implemented.
-- Updated [app.js](app.js), [index.html](index.html), and [styles.css](styles.css) for the single XRPUSDT strategy dashboard.
+- Added a persistent local PAPER broker with virtual market/limit fills, protective stop/target orders, partial exits, fee-aware equity/PnL, and order/position/trade reconciliation.
+- Enabled Strategy 1 in PAPER mode after successful startup checks; stopping new entries keeps existing virtual protective exits running.
+- Added sync timeout/retry/last-success diagnostics, separate signal/execution labels, and a timestamped Error Center with suggested actions.
+- Updated [app.js](app.js), [index.html](index.html), and [styles.css](styles.css) for the single XRPUSDT runtime dashboard and separate Strategy 2 research runner.
 - Preserved unrelated UI shell and infrastructure.
 
 ## Old strategy cleanup
@@ -70,13 +73,22 @@ This report documents the code and documentation changes made to the Binance tra
 ## Tests
 
 - Updated [test_trading_safety_runtime.py](test_trading_safety_runtime.py) for startup gates, lease behavior, runtime state archiving, snapshot restoration, idempotency, and partial take-profit reconciliation.
-- Updated [test_endpoints.py](test_endpoints.py) to verify legacy endpoints are gone and PAPER mode cannot start the live strategy.
+- Updated [test_endpoints.py](test_endpoints.py) to verify legacy endpoints are gone, PAPER risk uses virtual equity, PAPER startup can start the strategy, and private account reads are not used in PAPER mode.
+- Added [test_paper_broker.py](test_paper_broker.py) for persisted fills, limit triggers, protective stop-first handling, partial exits, and complete Strategy 1 virtual trade closure.
 - Updated core and safety tests for the one-strategy architecture.
+- Added [test_aetherforge_friday_research.py](test_aetherforge_friday_research.py) for Strategy 2 simulation, data validation, determinism, and stop-handling checks.
 - Validation completed:
-  - 28 Python tests passed.
+  - All 62 Python tests passed on the final review (28 passed at the initial implementation).
   - Python compile checks passed.
   - JavaScript syntax check passed.
   - `git diff --check` passed.
+  - Browser verification confirmed Strategy 1 as XRPUSDT 15m and Strategy 2 as XRPUSDT 1h, research-only. The supplied CSV run processed 59,873 bars, 355 complete events, and all 15 configurations; the CSV symbol itself is not validated.
+  - Verification used an isolated PAPER server with live trading disabled and private account reads stubbed.
+
+## Follow-up completeness review
+
+- The website now lists and runs Strategy 2 only as an offline historical backtest. It is not a second live strategy runner or a PAPER execution engine.
+- No live exchange orders, credentials, or account reads are used by the Strategy 2 research runner.
 
 ## Remaining external verification
 

@@ -19,9 +19,13 @@ from aetherforge.config import AppConfig, SymbolConfig, TradingMode
 from aetherforge.execution import LiveTradingDisabled, OrderManager
 from aetherforge.models import Trade, TradeStatus
 from aetherforge.pnl_tracker import PnlSnapshot
+from aetherforge.paper_broker import PaperBroker
 from aetherforge.reconciliation import ReconciliationEngine
 from aetherforge.reconciliation_loop import ReconciliationLoop
 from aetherforge.runtime import TradingRuntime
+from aetherforge.store import StateStore
+
+SOURCE_LIVE_ARMED_DEFAULT = safety.LIVE_ARMED
 
 
 def _noop_exchange() -> object:
@@ -55,6 +59,9 @@ class SafetyGateTests(unittest.TestCase):
     def tearDown(self):
         safety.LIVE_ARMED = self._saved
 
+    def test_source_live_gate_defaults_to_closed(self):
+        self.assertFalse(SOURCE_LIVE_ARMED_DEFAULT)
+
     def test_live_armed_defaults_to_false(self):
         self.assertFalse(safety.LIVE_ARMED)
 
@@ -79,11 +86,10 @@ class OrderManagerTests(unittest.TestCase):
     def tearDown(self):
         safety.LIVE_ARMED = self._saved
 
-    def test_paper_submit_returns_filled_without_exchange(self):
-        manager = OrderManager(_noop_exchange(), TradingMode.PAPER)
-        result = manager.submit_entry(symbol="XRPUSDT", side="BUY", quantity=0.01, client_order_id="c1")
-        self.assertEqual(result.status, "FILLED")
-        self.assertEqual(result.filled_quantity, 0.01)
+    def test_paper_submit_refuses_synthetic_fill_without_local_broker(self):
+        manager = OrderManager(_noop_exchange(), TradingMode.PAPER, StateStore(":memory:"))
+        with self.assertRaisesRegex(RuntimeError, "persistent local PaperBroker"):
+            manager.submit_entry(symbol="XRPUSDT", side="BUY", quantity=0.01, client_order_id="c1")
 
     def test_live_submit_raises_when_disarmed(self):
         manager = OrderManager(_noop_exchange(), TradingMode.LIVE)
@@ -108,8 +114,12 @@ class ReconciliationLoopTests(unittest.TestCase):
 
     def test_mismatch_halts_new_entries(self):
         runtime = TradingRuntime(config=_temp_config(), database_path=":memory:")
-        # Local says flat for XRPUSDT, exchange says 0.5 -> orphan position -> halt.
-        engine = ReconciliationEngine(self._exchange_with_positions({"XRPUSDT": 0.5}), runtime.store, mode=TradingMode.PAPER)
+        runtime.store.save_position({
+            "symbol": "XRPUSDT", "strategy_id": "HTF_SWEEP_CISD_SAFE",
+            "quantity": 0.5, "side": "LONG", "entry_price": 100.0,
+            "mark_price": 100.0, "unrealized_pnl": 0.0,
+        })
+        engine = ReconciliationEngine(_noop_exchange(), runtime.store, mode=TradingMode.PAPER)
         loop = ReconciliationLoop(runtime, engine, interval_seconds=5)
         report = loop.run_once()
         self.assertFalse(report["healthy"])
@@ -123,7 +133,18 @@ class ReconciliationLoopTests(unittest.TestCase):
             signal_time=0, filled_quantity=0.5, entry_price=100.0,
         )
         runtime.store.save_trade(trade)
-        engine = ReconciliationEngine(self._exchange_with_positions({"XRPUSDT": 0.5}), runtime.store, mode=TradingMode.PAPER)
+        runtime.store.save_position({
+            "symbol": "XRPUSDT", "strategy_id": "HTF_SWEEP_CISD_SAFE",
+            "quantity": 0.5, "side": "LONG", "entry_price": 100.0,
+            "mark_price": 100.0, "unrealized_pnl": 0.0,
+        })
+        runtime.store.save_order({
+            "order_id": "stop-1", "client_order_id": "stop-1", "trade_id": "t-1",
+            "symbol": "XRPUSDT", "strategy_id": "HTF_SWEEP_CISD_SAFE",
+            "side": "SELL", "type": "STOP_MARKET", "requested_qty": 0.5,
+            "filled_qty": 0.0, "status": "NEW", "raw": {},
+        })
+        engine = ReconciliationEngine(_noop_exchange(), runtime.store, mode=TradingMode.PAPER)
         loop = ReconciliationLoop(runtime, engine, interval_seconds=5)
         report = loop.run_once()
         self.assertTrue(report["healthy"])

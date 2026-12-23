@@ -47,6 +47,18 @@ class StateStore:
                 CREATE TABLE IF NOT EXISTS positions (
                     symbol TEXT PRIMARY KEY, strategy_id TEXT, quantity REAL, side TEXT, entry_price REAL, mark_price REAL, unrealized_pnl REAL, updated_at INTEGER NOT NULL DEFAULT (unixepoch())
                 );
+                CREATE TABLE IF NOT EXISTS strategy_positions (
+                    symbol TEXT NOT NULL, strategy_id TEXT NOT NULL, side TEXT NOT NULL,
+                    quantity REAL NOT NULL, entry_price REAL NOT NULL, mark_price REAL NOT NULL,
+                    unrealized_pnl REAL NOT NULL, payload TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                    PRIMARY KEY (symbol, strategy_id)
+                );
+                CREATE TABLE IF NOT EXISTS paper_accounts (
+                    account_id TEXT PRIMARY KEY, starting_equity REAL NOT NULL,
+                    realized_pnl REAL NOT NULL DEFAULT 0, fees_paid REAL NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+                );
                 CREATE TABLE IF NOT EXISTS ai_predictions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, signal TEXT NOT NULL, confidence REAL, model_version TEXT, payload TEXT, created_at INTEGER NOT NULL DEFAULT (unixepoch())
                 );
@@ -75,6 +87,11 @@ class StateStore:
                     flag TEXT PRIMARY KEY, value TEXT NOT NULL,
                     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
                 );
+                CREATE TABLE IF NOT EXISTS strategy_state (
+                    strategy_id TEXT PRIMARY KEY,
+                    state_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_trades_symbol ON trades(symbol);
                 CREATE INDEX IF NOT EXISTS idx_trades_status ON trades(status);
                 CREATE INDEX IF NOT EXISTS idx_orders_symbol ON orders(symbol);
@@ -83,6 +100,8 @@ class StateStore:
                 CREATE INDEX IF NOT EXISTS idx_events_type ON system_events(event_type);
                 CREATE INDEX IF NOT EXISTS idx_runtime_strategy ON strategy_runtime(strategy_id, strategy_version);
             """)
+            from .migrations import apply_sqlite_migrations
+            apply_sqlite_migrations(connection)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, check_same_thread=False, uri=self._sqlite_uri)
@@ -138,6 +157,180 @@ class StateStore:
                 "ON CONFLICT(client_order_id) DO UPDATE SET order_id=excluded.order_id, status=excluded.status, "
                 "filled_qty=excluded.filled_qty, price=excluded.price, payload=excluded.payload, updated_at=unixepoch()",
                 (order.get("order_id"), order.get("client_order_id"), order.get("trade_id"), order.get("symbol"), order.get("strategy_id"), order.get("side"), order.get("type"), order.get("requested_qty"), order.get("filled_qty"), order.get("price"), order.get("status"), json.dumps(order, default=str)),
+            )
+            connection.commit()
+
+    def initialize_paper_account(self, account_id: str, starting_equity: float) -> dict[str, Any]:
+        if not account_id or starting_equity <= 0:
+            raise ValueError("paper account requires an id and positive starting equity")
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO paper_accounts(account_id,starting_equity) VALUES (?,?)",
+                (account_id, starting_equity),
+            )
+            connection.commit()
+        account = self.paper_account(account_id)
+        if account is None:
+            raise RuntimeError("paper account initialization could not be verified")
+        return account
+
+    def paper_account(self, account_id: str) -> dict[str, Any] | None:
+        with self._lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT account_id,starting_equity,realized_pnl,fees_paid,updated_at "
+                "FROM paper_accounts WHERE account_id=?",
+                (account_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_paper_account(
+        self, account_id: str, *, realized_delta: float, fees_delta: float,
+    ) -> None:
+        with self._lock, closing(self._connect()) as connection:
+            cursor = connection.execute(
+                "UPDATE paper_accounts SET realized_pnl=realized_pnl+?,fees_paid=fees_paid+?,"
+                "updated_at=unixepoch() WHERE account_id=?",
+                (realized_delta, fees_delta, account_id),
+            )
+            connection.commit()
+            if cursor.rowcount != 1:
+                raise RuntimeError(f"paper account {account_id!r} is not initialized")
+
+    def save_position(self, position: dict[str, Any]) -> None:
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute(
+                "INSERT INTO positions(symbol,strategy_id,quantity,side,entry_price,mark_price,unrealized_pnl) "
+                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET "
+                "strategy_id=excluded.strategy_id,quantity=excluded.quantity,side=excluded.side,"
+                "entry_price=excluded.entry_price,mark_price=excluded.mark_price,"
+                "unrealized_pnl=excluded.unrealized_pnl,updated_at=unixepoch()",
+                (
+                    position["symbol"], position.get("strategy_id"), position["quantity"],
+                    position["side"], position["entry_price"], position["mark_price"],
+                    position["unrealized_pnl"],
+                ),
+            )
+            connection.commit()
+
+    def position_for(self, symbol: str) -> dict[str, Any] | None:
+        with self._lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT symbol,strategy_id,quantity,side,entry_price,mark_price,unrealized_pnl "
+                "FROM positions WHERE symbol=?",
+                (symbol,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def strategy_position_for(self, symbol: str, strategy_id: str) -> dict[str, Any] | None:
+        with self._lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT payload FROM strategy_positions WHERE symbol=? AND strategy_id=?",
+                (symbol, strategy_id),
+            ).fetchone()
+            return json.loads(row["payload"]) if row else None
+
+    def strategy_positions_for(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as connection:
+            if symbol:
+                rows = connection.execute(
+                    "SELECT payload FROM strategy_positions WHERE symbol=?",
+                    (symbol,),
+                )
+            else:
+                rows = connection.execute("SELECT payload FROM strategy_positions")
+            return [json.loads(row["payload"]) for row in rows]
+
+    def save_strategy_position(self, position: dict[str, Any]) -> None:
+        payload = json.dumps(position, default=str)
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute(
+                "INSERT INTO strategy_positions(symbol,strategy_id,side,quantity,entry_price,mark_price,unrealized_pnl,payload) "
+                "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(symbol,strategy_id) DO UPDATE SET "
+                "side=excluded.side,quantity=excluded.quantity,entry_price=excluded.entry_price,"
+                "mark_price=excluded.mark_price,unrealized_pnl=excluded.unrealized_pnl,"
+                "payload=excluded.payload,updated_at=unixepoch()",
+                (
+                    position["symbol"], position["strategy_id"], position["side"],
+                    position["quantity"], position["entry_price"], position["mark_price"],
+                    position["unrealized_pnl"], payload,
+                ),
+            )
+            connection.commit()
+
+    def delete_strategy_position(self, symbol: str, strategy_id: str) -> None:
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute(
+                "DELETE FROM strategy_positions WHERE symbol=? AND strategy_id=?",
+                (symbol, strategy_id),
+            )
+            connection.commit()
+
+    def delete_position(self, symbol: str) -> None:
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute("DELETE FROM positions WHERE symbol=?", (symbol,))
+            connection.commit()
+
+    def commit_paper_fill(
+        self, order: dict[str, Any], position: dict[str, Any] | None,
+        account_id: str, *, realized_delta: float, fees_delta: float,
+        strategy_position: dict[str, Any] | None = None,
+    ) -> None:
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            account_cursor = connection.execute(
+                "UPDATE paper_accounts SET realized_pnl=realized_pnl+?,fees_paid=fees_paid+?,"
+                "updated_at=unixepoch() WHERE account_id=?",
+                (realized_delta, fees_delta, account_id),
+            )
+            if account_cursor.rowcount != 1:
+                connection.rollback()
+                raise RuntimeError(f"paper account {account_id!r} is not initialized")
+            if position is None:
+                connection.execute("DELETE FROM positions WHERE symbol=?", (order["symbol"],))
+            else:
+                connection.execute(
+                    "INSERT INTO positions(symbol,strategy_id,quantity,side,entry_price,mark_price,unrealized_pnl) "
+                    "VALUES (?,?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET "
+                    "strategy_id=excluded.strategy_id,quantity=excluded.quantity,side=excluded.side,"
+                    "entry_price=excluded.entry_price,mark_price=excluded.mark_price,"
+                    "unrealized_pnl=excluded.unrealized_pnl,updated_at=unixepoch()",
+                    (
+                        position["symbol"], position.get("strategy_id"), position["quantity"],
+                        position["side"], position["entry_price"], position["mark_price"],
+                        position["unrealized_pnl"],
+                    ),
+                )
+            if strategy_position is None:
+                connection.execute(
+                    "DELETE FROM strategy_positions WHERE symbol=? AND strategy_id=?",
+                    (order["symbol"], order["strategy_id"]),
+                )
+            else:
+                connection.execute(
+                    "INSERT INTO strategy_positions(symbol,strategy_id,side,quantity,entry_price,mark_price,unrealized_pnl,payload) "
+                    "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(symbol,strategy_id) DO UPDATE SET "
+                    "side=excluded.side,quantity=excluded.quantity,entry_price=excluded.entry_price,"
+                    "mark_price=excluded.mark_price,unrealized_pnl=excluded.unrealized_pnl,"
+                    "payload=excluded.payload,updated_at=unixepoch()",
+                    (
+                        strategy_position["symbol"], strategy_position["strategy_id"],
+                        strategy_position["side"], strategy_position["quantity"],
+                        strategy_position["entry_price"], strategy_position["mark_price"],
+                        strategy_position["unrealized_pnl"],
+                        json.dumps(strategy_position, default=str),
+                    ),
+                )
+            connection.execute(
+                "INSERT INTO orders(order_id,client_order_id,trade_id,symbol,strategy_id,side,type,requested_qty,filled_qty,price,status,payload) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_order_id) DO UPDATE SET "
+                "order_id=excluded.order_id,trade_id=excluded.trade_id,status=excluded.status,"
+                "filled_qty=excluded.filled_qty,price=excluded.price,payload=excluded.payload,updated_at=unixepoch()",
+                (
+                    order["order_id"], order["client_order_id"], order.get("trade_id"),
+                    order["symbol"], order["strategy_id"], order["side"], order["type"],
+                    order.get("requested_qty"), order.get("filled_qty"), order.get("price"),
+                    order.get("status"), json.dumps(order, default=str),
+                ),
             )
             connection.commit()
 
@@ -323,3 +516,77 @@ class StateStore:
         with self._lock, closing(self._connect()) as connection:
             row = connection.execute("SELECT value FROM trading_flags WHERE flag=?", (flag,)).fetchone()
             return row["value"] if row else default
+
+    def get_strategy_state(self, strategy_id: str) -> dict[str, Any] | None:
+        with self._lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT state_json FROM strategy_state WHERE strategy_id=?",
+                (strategy_id,),
+            ).fetchone()
+            return json.loads(row["state_json"]) if row else None
+
+    def set_strategy_state(self, strategy_id: str, state: dict[str, Any]) -> None:
+        from datetime import datetime, timezone
+
+        updated_at = datetime.now(timezone.utc).isoformat()
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute(
+                "INSERT INTO strategy_state(strategy_id, state_json, updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(strategy_id) DO UPDATE SET state_json=excluded.state_json, updated_at=excluded.updated_at",
+                (strategy_id, json.dumps(state, default=str), updated_at),
+            )
+            connection.commit()
+
+    def record_execution_metric(
+        self,
+        *,
+        strategy_id: str,
+        symbol: str,
+        metric_type: str,
+        amount_usdt: float = 0.0,
+        slippage_bps: float | None = None,
+        trade_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute(
+                "INSERT INTO execution_metrics(strategy_id,symbol,trade_id,metric_type,amount_usdt,slippage_bps,payload) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    strategy_id, symbol, trade_id, metric_type,
+                    float(amount_usdt), slippage_bps, json.dumps(payload or {}, default=str),
+                ),
+            )
+            connection.commit()
+
+    def execution_metrics_for(
+        self, *, strategy_id: str | None = None, symbol: str | None = None, limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT strategy_id,symbol,trade_id,metric_type,amount_usdt,slippage_bps,payload,created_at FROM execution_metrics"
+        clauses: list[str] = []
+        params: list[Any] = []
+        if strategy_id:
+            clauses.append("strategy_id=?")
+            params.append(strategy_id)
+        if symbol:
+            clauses.append("symbol=?")
+            params.append(symbol)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(int(limit))
+        with self._lock, closing(self._connect()) as connection:
+            rows = connection.execute(query, params).fetchall()
+            return [
+                {
+                    "strategy_id": r["strategy_id"],
+                    "symbol": r["symbol"],
+                    "trade_id": r["trade_id"],
+                    "metric_type": r["metric_type"],
+                    "amount_usdt": r["amount_usdt"],
+                    "slippage_bps": r["slippage_bps"],
+                    "payload": json.loads(r["payload"]),
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]

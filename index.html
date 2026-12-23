@@ -4,20 +4,20 @@
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>AetherForge · XRPUSDT HTF Sweep CISD</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script>tailwind.config={darkMode:'class',theme:{extend:{colors:{void:{950:'#05070d',900:'#0a0f1a',800:'#0f1626',700:'#162033'},neon:{mint:'#34d399',cyan:'#22d3ee',violet:'#a78bfa',rose:'#fb7185',amber:'#fbbf24'}},fontFamily:{sans:['Inter','sans-serif'],mono:['JetBrains Mono','monospace']}}}} </script>
+<script>tailwind.config={darkMode:'class',theme:{extend:{colors:{void:{950:'#101110',900:'#141715',800:'#1b201d',700:'#272d29'},slate:{100:'#f3f5f2',300:'#d5dbd6',400:'#b2b9b3',500:'#858e88',700:'#343a36'},neon:{mint:'#56d48b',cyan:'#8bcf9b',violet:'#c9cfca',rose:'#cf975e',amber:'#e6b45e'}},fontFamily:{sans:['Inter','sans-serif'],mono:['JetBrains Mono','monospace']}}}} </script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"/>
-<link rel="stylesheet" href="styles.css"/>
+<link rel="stylesheet" href="styles.css?v=7"/>
 </head>
 <body class="bg-void-950 text-slate-100 min-h-screen antialiased">
 <div class="bg-orbs"></div><div class="noise"></div>
 <header class="sticky top-0 z-50 border-b border-white/5 bg-void-950/70 backdrop-blur-xl">
 <div class="max-w-[1800px] mx-auto px-3 sm:px-5 py-3 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-<div class="flex items-center gap-3"><div class="logo-mark shrink-0">AF</div><div><div class="flex flex-wrap items-center gap-2"><h1 class="text-lg font-bold">AetherForge · XRPUSDT</h1><span id="modeBadge" class="badge badge-amber">PAPER</span><span id="liveBadge" class="badge badge-mint">LIVE</span></div><p class="text-[11px] text-slate-400">HTF Sweep CISD · 15m candles · fail-closed execution</p></div></div>
-<div class="flex flex-wrap items-center gap-2"><div class="chip"><span class="k">Refresh</span><span id="lastRefresh" class="v mono">—</span></div><div class="chip"><span class="k">Latency</span><span id="latency" class="v mono">—</span></div><button id="refreshBtn" class="btn-primary" type="button">Sync</button></div>
+<div class="flex items-center gap-3"><div class="logo-mark shrink-0">AF</div><div><div class="flex flex-wrap items-center gap-2"><h1 class="text-lg font-bold">AetherForge · XRPUSDT</h1><span id="modeBadge" class="badge badge-amber">PAPER</span><span id="liveBadge" class="badge badge-muted">PAPER · OFF</span></div><p class="text-[11px] text-slate-400">HTF Sweep CISD · 15m candles · fail-closed execution</p></div></div>
+<div class="flex flex-wrap items-center gap-2"><div class="chip"><span class="k">Last success</span><span id="lastRefresh" class="v mono">—</span></div><div class="chip"><span class="k">Sync</span><span id="syncBadge" class="v mono">CONNECTING</span></div><div class="chip"><span class="k">Retries</span><span id="syncRetries" class="v mono">0</span></div><div class="chip"><span class="k">Latency</span><span id="latency" class="v mono">—</span></div><button id="refreshBtn" class="btn-primary" type="button">Sync</button></div>
 </div>
-<div id="safetyBar" class="max-w-[1800px] mx-auto px-3 sm:px-5 pb-2 flex flex-wrap gap-2 text-[11px]"><span id="sbMode" class="badge badge-muted">MODE: PAPER</span><span id="sbEx" class="badge badge-muted">EXCHANGE: —</span><span id="sbData" class="badge badge-muted">DATA: —</span><span id="sbRisk" class="badge badge-muted">RISK: ARMED</span><span id="sbRecon" class="badge badge-muted">RECON: —</span></div>
+<div id="safetyBar" class="max-w-[1800px] mx-auto px-3 sm:px-5 pb-2 flex flex-wrap gap-2 text-[11px]"><span id="sbMode" class="badge badge-muted">MODE: PAPER</span><span id="sbEx" class="badge badge-muted">EXCHANGE: —</span><span id="sbData" class="badge badge-muted">DATA: —</span><span id="sbRisk" class="badge badge-muted">RISK: OFF</span><span id="sbRecon" class="badge badge-muted">RECON: —</span></div>
 <nav class="max-w-[1800px] mx-auto px-3 sm:px-5 pb-3 flex flex-wrap gap-1.5" id="navBar">
-<button data-nav="dashboard" class="nav-btn active">Dashboard</button><button data-nav="markets" class="nav-btn">Markets</button><button data-nav="strategies" class="nav-btn">Strategies</button><button data-nav="positions" class="nav-btn">Positions</button><button data-nav="orders" class="nav-btn">Orders</button><button data-nav="history" class="nav-btn">Trade History</button><button data-nav="ai" class="nav-btn">AI</button><button data-nav="risk" class="nav-btn">Risk</button><button data-nav="health" class="nav-btn">System Health</button><button data-nav="settings" class="nav-btn">Settings</button>
+<button data-nav="dashboard" class="nav-btn active">Dashboard</button><button data-nav="markets" class="nav-btn">Markets</button><button data-nav="strategies" class="nav-btn">Strategies</button><button id="navStrategy2" data-nav="strategy2" class="nav-btn">Strategy 2</button><button data-nav="positions" class="nav-btn">Positions</button><button data-nav="orders" class="nav-btn">Orders</button><button data-nav="history" class="nav-btn">Trade History</button><button data-nav="ai" class="nav-btn">AI</button><button data-nav="risk" class="nav-btn">Risk</button><button data-nav="health" class="nav-btn">System Health</button><button data-nav="errors" class="nav-btn">Error Center</button><button data-nav="settings" class="nav-btn">Settings</button>
 </nav>
 </header>
 <main class="max-w-[1800px] mx-auto px-3 sm:px-5 py-4 space-y-4 relative z-10">
@@ -25,23 +25,32 @@
 
 <section id="view-dashboard" class="space-y-4">
 <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
-<article class="glass p-4 col-span-2 border-l-4 border-amber-400"><div class="flex justify-between"><div><p class="label font-bold text-amber-400">BINANCE FUTURES ACCOUNT</p><p id="accWalletBal" class="text-2xl font-bold mono">$—</p></div><span id="accCanTradeBadge" class="badge badge-mint">CAN TRADE: —</span></div><div class="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-white/10 text-xs"><div><span class="text-slate-400 block">Available</span><span id="accAvailBal" class="mono font-semibold">—</span></div><div><span class="text-slate-400 block">Margin</span><span id="accMarginBal" class="mono font-semibold">—</span></div><div><span class="text-slate-400 block">Unrealized</span><span id="accUnrealizedPnl" class="mono font-semibold">—</span></div></div><div class="mt-2 text-xs text-slate-400">Open: <span id="accOpenPositions">0</span> · <span id="accPositionSummary">—</span></div></article>
+<article class="glass p-4 col-span-2 border-l-4 border-neon-amber"><div class="flex justify-between"><div><p id="accountLabel" class="label font-bold text-neon-amber">PAPER ACCOUNT</p><p id="accWalletBal" class="text-2xl font-bold mono">$—</p></div><span id="accCanTradeBadge" class="badge badge-mint">PAPER: —</span></div><div class="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-white/10 text-xs"><div><span class="text-slate-400 block">Available</span><span id="accAvailBal" class="mono font-semibold">—</span></div><div><span class="text-slate-400 block">Margin</span><span id="accMarginBal" class="mono font-semibold">—</span></div><div><span class="text-slate-400 block">Unrealized</span><span id="accUnrealizedPnl" class="mono font-semibold">—</span></div></div><div class="mt-2 text-xs text-slate-400">Open: <span id="accOpenPositions">0</span> · <span id="accPositionSummary">—</span></div></article>
 <article class="glass p-4"><p class="label">Equity / Today PnL</p><p id="eqVal" class="text-xl font-bold mono">—</p><p id="todayPnl" class="text-xs mono">—</p></article>
 <article class="glass p-4"><p class="label">Risk / Exposure</p><p id="riskVal" class="text-sm mono">—</p><p id="exposureVal" class="text-xs text-slate-400">—</p></article>
-<article class="glass p-4 col-span-2 md:col-span-1"><p class="label">Live Controls</p><div class="flex gap-2 mt-2"><button id="btnToggleLiveTrading" class="btn-primary text-xs" disabled>DISABLE LIVE</button><button id="btnKill" class="px-3 py-1.5 rounded bg-rose-600 text-white text-xs font-bold">HALT ENTRIES</button></div><p id="liveTradingText" class="text-[11px] text-slate-400 mt-2">Live starts only after full startup checks; re-enable requires a restart.</p></article>
+<article class="glass p-4 col-span-2 md:col-span-1"><p class="label">Live Controls</p><div class="flex gap-2 mt-2"><button id="btnToggleLiveTrading" class="btn-primary text-xs" disabled>LIVE OFF</button><button id="btnKill" class="btn-halt text-xs">HALT ENTRIES</button></div><p id="liveTradingText" class="text-[11px] text-slate-400 mt-2">Live orders are hard-disabled by default; enabling requires startup checks and a restart.</p></article>
 </div>
 
+<article class="glass p-4">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div><p class="label font-bold text-neon-violet">HISTORICAL REPLAY</p><p id="backtestSummary" class="text-sm text-slate-300 mt-1">No replay report available.</p></div>
+    <span id="backtestBadge" class="badge badge-muted">NO RUN</span>
+  </div>
+  <div id="backtestMetrics" class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3 text-xs mono"></div>
+  <p id="backtestAssumptions" class="text-[11px] text-slate-500 mt-3">Replay is offline and isolated. It does not submit exchange orders or mean PAPER trading is running.</p>
+</article>
+
 <div class="grid gap-4 xl:grid-cols-[1.35fr_0.65fr]">
-<article class="glass p-4"><div class="flex justify-between"><div><p class="label">STRATEGY MARKET</p><h2 class="font-bold">XRPUSDT · 15m</h2></div><div id="tfBar" class="tf-bar"></div></div><div class="chart-wrap"><canvas id="mainChart" height="280"></canvas></div><div id="chartHud" class="text-[11px] text-slate-500 mono mt-1">—</div></article>
+<article class="glass p-4"><div class="flex justify-between"><div><p class="label">STRATEGY MARKET</p><h2 class="font-bold">XRPUSDT · 15m</h2></div><div id="tfBar" class="tf-bar"></div></div><div class="chart-shell"><canvas id="mainChart" height="280"></canvas></div><div id="chartHud" class="text-[11px] text-slate-500 mono mt-1">—</div></article>
 <article class="glass p-4 space-y-3.5">
 <div class="flex flex-wrap items-center justify-between gap-2">
   <div>
-    <p class="label font-bold text-cyan-400">ACTIVE STRATEGY</p>
+    <p id="signalStatusLabel" class="label font-bold text-neon-cyan">STRATEGY 1 · SIGNALS OFF</p>
     <p class="text-[11px] text-slate-400">Single strategy instance; signal processing resumes from persisted candle state.</p>
   </div>
 </div>
 
-<div class="border-t border-white/5 pt-3"><p class="text-sm font-bold">HTF_SWEEP_CISD_SAFE · v1.0</p><p class="text-xs text-slate-400 mt-1">XRPUSDT · 15-minute completed candles · 1% equity risk cap · 3-loss halt</p><div id="coinCards" class="mt-3 grid grid-cols-1 gap-3"></div></div>
+<div class="border-t border-white/5 pt-3"><p class="text-sm font-bold">Strategy 1: HTF Sweep CISD · v1.0</p><p class="text-xs text-slate-400 mt-1">XRPUSDT · 15-minute completed candles · 1% equity risk cap · 3-loss halt</p><div id="coinCards" class="mt-3 grid grid-cols-1 gap-3"></div><div id="researchStrategyCards" class="mt-3 grid grid-cols-1 gap-3"></div><button id="openStrategy2" class="btn-primary mt-3 text-xs">OPEN STRATEGY 2</button></div>
 
 <div class="pt-2 border-t border-white/5">
   <p class="label">LIVE EVENTS CONSOLE</p>
@@ -49,20 +58,88 @@
 </div>
 </article>
 </div>
+
 </section>
 
 <section id="view-markets" class="hidden space-y-3"><h2 class="panel-title">Market — XRPUSDT</h2><div id="marketsGrid" class="grid md:grid-cols-2 xl:grid-cols-3 gap-3"></div></section>
-<section id="view-strategies" class="hidden space-y-3"><h2 class="panel-title">Strategy Runtime</h2><div class="table-wrapper rounded border border-white/5"><table class="w-full"><thead><tr><th>Strategy</th><th>Symbol</th><th>Version</th><th>Status</th><th>Timeframe</th><th>Last Processed</th><th>Error</th></tr></thead><tbody id="stratBody"></tbody></table></div></section>
-<section id="view-positions" class="hidden space-y-3"><h2 class="panel-title">Positions — Exchange Verified</h2><div id="positionsList" class="space-y-2"></div></section>
+<section id="view-strategies" class="hidden space-y-3"><div class="flex flex-wrap items-center justify-between gap-2"><h2 class="panel-title">Strategy Runtime</h2><button id="openStrategy2FromStrategies" class="btn-primary text-xs">OPEN STRATEGY 2</button></div><p class="text-xs text-slate-400">Strategy 1 (15m) and Strategy 2 (1h) are tradeable runtime strategies (LIVE requires all safety gates and Strategy 2 confirmation flags). The offline CSV backtest remains research-only inside the Strategy 2 tab.</p><div class="table-wrapper rounded border border-white/5"><table class="w-full"><thead><tr><th>Strategy</th><th>Symbol</th><th>Version</th><th>Status</th><th>Timeframe</th><th>Last Processed</th><th>Error</th></tr></thead><tbody id="stratBody"></tbody></table></div></section>
+<section id="view-strategy2" class="hidden space-y-3">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <h2 class="panel-title">Strategy 2: Friday 24h Long</h2>
+      <p class="text-xs text-slate-400 mt-1">
+        XRPUSDT · 1h · Friday 19:00 UTC signal · entry after 19:00–20:00 close ·
+        15% stop · partials at fill+1h (if &gt; entry) and at +4% close · 24h exit
+      </p>
+    </div>
+    <span id="s2ModeBadge" class="badge badge-amber">NOT READY</span>
+  </div>
+
+  <div class="glass p-4 border border-amber-400/40">
+    <p class="text-xs text-amber-200">
+      ⚠️ The 15% stop is outside the current offline research grid and is <strong>not backtest-validated</strong>.
+      LIVE requires both STRATEGY2_LIVE_CONFIRMATION=true and STRATEGY2_STOP_UNVALIDATED_ACK=true.
+    </p>
+  </div>
+
+  <div class="grid md:grid-cols-3 gap-3">
+    <article class="glass p-4">
+      <p class="label">Status</p>
+      <p id="s2Status" class="mono font-bold">—</p>
+      <p id="s2Error" class="text-xs text-amber-300 mt-1"></p>
+    </article>
+    <article class="glass p-4">
+      <p class="label">Last Signal Week</p>
+      <p id="s2LastWeek" class="mono">—</p>
+      <p class="label mt-3">Next Signal</p>
+      <p id="s2NextSignal" class="mono text-xs">—</p>
+    </article>
+    <article class="glass p-4">
+      <p class="label">Position</p>
+      <p id="s2PositionSummary" class="mono text-xs">—</p>
+    </article>
+  </div>
+
+  <div class="glass p-4 space-y-2">
+    <p class="label">Controls</p>
+    <div class="flex flex-wrap gap-2">
+      <button id="s2Start" class="btn-primary text-xs" disabled>START / RESUME</button>
+      <button id="s2Stop" class="btn-halt text-xs" disabled>PAUSE ENTRIES</button>
+    </div>
+    <p id="s2ControlNote" class="text-[11px] text-slate-400">
+      Controls require successful startup, active lease, and (for LIVE) the confirmation flags.
+    </p>
+  </div>
+
+  <details class="glass p-4">
+    <summary class="cursor-pointer text-sm font-semibold">Pre-live validation (offline CSV backtest)</summary>
+    <div class="mt-3 space-y-3">
+      <p class="text-xs text-slate-400">
+        Upload hourly OHLC CSV to run the 15 stop-loss / continuation configurations.
+        CSV symbol is not validated; results are research-only.
+      </p>
+      <div class="flex flex-wrap items-center gap-2">
+        <input id="fridayCsvInput" type="file" accept=".csv,text/csv"
+               class="text-xs text-slate-300 file:mr-2 file:rounded file:border-0 file:bg-slate-700 file:px-3 file:py-2 file:text-slate-100"/>
+        <button id="runFridayResearch" class="btn-primary text-xs">RUN BACKTEST</button>
+      </div>
+      <div id="fridayResearchResult" class="space-y-3">
+        <div class="empty">No research run yet.</div>
+      </div>
+    </div>
+  </details>
+</section>
+<section id="view-positions" class="hidden space-y-3"><h2 class="panel-title">Positions — PAPER Virtual / Live Broker</h2><div id="positionsList" class="space-y-2"></div></section>
 <section id="view-orders" class="hidden space-y-3"><h2 class="panel-title">XRPUSDT Orders</h2><div class="flex gap-2"><select id="orderSym" class="bg-void-800 border border-white/10 rounded px-2 py-1 text-sm"><option value="XRPUSDT">XRPUSDT</option></select><button id="orderRefresh" class="btn-primary text-xs">Refresh</button></div><div id="ordersList" class="space-y-2"></div></section>
-<section id="view-history" class="hidden space-y-3"><h2 class="panel-title">Trade History — Lifecycle Journal</h2><div id="historyList" class="space-y-2"></div></section>
+<section id="view-history" class="hidden space-y-3"><h2 class="panel-title">Trade History — Lifecycle Journal</h2><div id="attributionPanel" class="grid md:grid-cols-2 gap-3"></div><div id="historyList" class="space-y-2"></div></section>
 <section id="view-ai" class="hidden space-y-3"><h2 class="panel-title">AI Monitor</h2><div class="glass p-4"><p class="label">AI Status</p><p id="aiStatus" class="mono text-sm">—</p><div id="aiPreds" class="mt-3 space-y-2"></div><p class="text-[11px] text-slate-500 mt-2">Signals cannot be injected from the dashboard.</p></div></section>
 <section id="view-risk" class="hidden space-y-3"><h2 class="panel-title">Risk</h2><div id="riskPanel" class="grid md:grid-cols-3 gap-3"></div></section>
-<section id="view-health" class="hidden space-y-3"><h2 class="panel-title">System Health</h2><div id="healthGrid" class="grid md:grid-cols-2 gap-3"></div></section>
+<section id="view-health" class="hidden space-y-3"><h2 class="panel-title">System Health & Live-Gate Checklist</h2><div id="gateChecklist" class="grid md:grid-cols-2 xl:grid-cols-3 gap-2"></div><div id="healthGrid" class="grid md:grid-cols-2 gap-3"></div><div id="metricsPanel" class="glass p-4 text-xs mono"></div></section>
+<section id="view-errors" class="hidden space-y-3"><h2 class="panel-title">Error Center</h2><p class="text-xs text-slate-400">Recent persisted failures, blocked actions, and reconciliation mismatches with operator guidance.</p><div id="errorCenter" class="space-y-2"></div></section>
 <section id="view-settings" class="hidden space-y-3"><h2 class="panel-title">Settings</h2><div class="glass p-4 text-sm text-slate-400">Live trading requires shared PostgreSQL storage, valid broker credentials, successful reconciliation and warm-up, an account lease, and explicit live confirmation. Phones should connect as dashboard clients to the single server.</div></section>
 
 <div id="toast" class="toast hidden"></div>
 </main>
-<script src="app.js"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

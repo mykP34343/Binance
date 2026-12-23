@@ -26,6 +26,8 @@ class ReconciliationEngine:
         self.mode = mode
 
     def check_symbol(self, symbol: str, strategy_id: str) -> ReconciliationResult:
+        if self.mode is TradingMode.PAPER:
+            return self._check_paper_symbol(symbol, strategy_id)
         try:
             exchange_position = self.exchange.position(symbol)
         except Exception as exc:  # noqa: BLE001
@@ -74,6 +76,78 @@ class ReconciliationEngine:
                 message="local and exchange open orders do not match",
             )
         return ReconciliationResult(True)
+
+    def _check_paper_symbol(self, symbol: str, strategy_id: str) -> ReconciliationResult:
+        strategy_positions = self.store.strategy_positions_for(symbol)
+        if strategy_positions:
+            position = self.store.strategy_position_for(symbol, strategy_id)
+        else:
+            position = self.store.position_for(symbol)
+        local_trades = self.store.trades_for(symbol, strategy_id)
+        active_statuses = {
+            "ACTIVE", "POSITION_VERIFIED", "SL_VERIFIED", "TP_VERIFIED",
+            "ENTRY_FILLED", "ENTRY_PARTIAL", "ENTRY_SUBMITTED", "RISK_APPROVED",
+        }
+        active_trades = [trade for trade in local_trades if trade.get("status") in active_statuses]
+        if len(active_trades) > 1:
+            return ReconciliationResult(False, (symbol,), message="multiple active paper trades exist for one strategy")
+        active_trade = active_trades[0] if active_trades else None
+        if position is not None and active_trade is None:
+            return ReconciliationResult(False, (symbol,), message="paper position has no local active trade")
+
+        orders = [
+            order for order in self.store.orders_for(symbol)
+            if order.get("strategy_id") == strategy_id
+        ]
+        if position is not None:
+            if active_trade is None:
+                return ReconciliationResult(False, (symbol,), message="paper position has no local active trade")
+            trade_id = active_trade.get("trade_id")
+            trade_orders = [order for order in orders if order.get("trade_id") == trade_id]
+            take_profit_filled = sum(
+                float(order.get("filled_qty") or 0)
+                for order in trade_orders
+                if order.get("type") == "TAKE_PROFIT_MARKET"
+            )
+            stop_filled = any(
+                order.get("type") == "STOP_MARKET" and order.get("status") == "FILLED"
+                for order in trade_orders
+            )
+            expected_quantity = (
+                0.0 if stop_filled else
+                max(0.0, float(active_trade.get("requested_quantity") or active_trade.get("filled_quantity") or 0) - take_profit_filled)
+            )
+            actual_quantity = float(position.get("quantity") or 0)
+            tolerance = max(1e-8, expected_quantity * 1e-6)
+            if abs(actual_quantity - expected_quantity) > tolerance:
+                return ReconciliationResult(False, (symbol,), message="paper position quantity does not match virtual order fills")
+            protection_required = active_trade.get("status") in {
+                "POSITION_VERIFIED", "ACTIVE", "SL_VERIFIED", "TP_VERIFIED",
+            }
+            if actual_quantity > 0 and protection_required and not any(
+                order.get("type") == "STOP_MARKET" and order.get("status") in {"NEW", "PENDING_NEW", "PARTIALLY_FILLED"}
+                for order in trade_orders
+            ):
+                return ReconciliationResult(False, (symbol,), message="open paper position has no active protective stop")
+        elif active_trade is not None:
+            trade_orders = [order for order in orders if order.get("trade_id") == active_trade.get("trade_id")]
+            if active_trade.get("status") in {"ACTIVE", "POSITION_VERIFIED", "SL_VERIFIED", "TP_VERIFIED"} and not any(
+                order.get("type") in {"STOP_MARKET", "TAKE_PROFIT_MARKET"}
+                and order.get("status") in {"FILLED", "PARTIALLY_FILLED"}
+                for order in trade_orders
+            ):
+                return ReconciliationResult(False, (symbol,), message="active paper trade has no virtual position or confirmed exit fill")
+
+        open_orders = [order for order in orders if order.get("status") in {"RESERVED", "NEW", "PARTIALLY_FILLED", "PENDING_NEW"}]
+        valid_trade_ids = {trade.get("trade_id") for trade in active_trades}
+        orphan_orders = tuple(sorted(
+            str(order.get("client_order_id") or order.get("order_id") or "")
+            for order in open_orders
+            if order.get("trade_id") not in valid_trade_ids
+        ))
+        if orphan_orders:
+            return ReconciliationResult(False, orphan_orders=orphan_orders, message="unlinked virtual paper orders exist")
+        return ReconciliationResult(True, message="paper orders, positions, and trades are consistent")
 
     def panic_close(self, symbols: list[str]) -> dict[str, Any]:
         results: dict[str, Any] = {}

@@ -23,7 +23,7 @@ from .config import env_value
 
 # HARD KILL SWITCH.
 # Source-of-truth gate. Default is False. Do not set this to True by accident.
-LIVE_ARMED: bool = True
+LIVE_ARMED: bool = False
 
 
 @dataclass(frozen=True)

@@ -2,15 +2,18 @@
 
 ## Scope
 
-AetherForge runs a single automated strategy, `HTF_SWEEP_CISD_SAFE` v1.0, on XRPUSDT 15-minute completed candles. The browser dashboard is an operator monitor, not a trading client. Trading is fail-closed until startup validation, broker reconciliation, state recovery, warm-up, and account-lease acquisition all succeed.
+AetherForge runs **Strategy 1: HTF Sweep CISD** (`HTF_SWEEP_CISD_SAFE` v1.0) on XRPUSDT 15-minute completed candles. The browser dashboard is an operator monitor, not a trading client. Trading is fail-closed until startup validation, broker reconciliation, state recovery, warm-up, and account-lease acquisition all succeed.
+
+The dashboard also lists **Strategy 2: Friday 24h Long Research**, an XRPUSDT 1h offline backtest. It can run its 15 stop-loss/continuation research configurations from an uploaded OHLC CSV; the CSV's market symbol is not validated, and the strategy is not connected to live or paper execution.
 
 ## Runtime components
 
 - `server.py` serves the dashboard and coordinates startup.
 - `aetherforge/htf_sweep_cisd.py` contains the incremental strategy and serializable state.
 - `aetherforge/live_strategy.py` handles persisted signal cursors, risk checks, deterministic order IDs, and protective exits.
+- `aetherforge/paper_broker.py` simulates and persists virtual entries, limit fills, protective exits, positions, fees, and account equity without private exchange calls.
 - `aetherforge/execution.py` is the order-management boundary.
-- `aetherforge/reconciliation.py` compares broker positions/orders with persisted state.
+- `aetherforge/reconciliation.py` checks local virtual state in PAPER and broker positions/orders in live modes.
 - `aetherforge/lease.py` and `aetherforge/startup.py` enforce exclusive account ownership and ordered activation.
 - `aetherforge/postgres_store.py` is shared production persistence. `aetherforge/store.py` is SQLite for development/tests.
 
@@ -37,7 +40,7 @@ All old server processes must be stopped before upgrading. Existing legacy state
 
 The lease defaults to a 30-second TTL and a 5-second heartbeat. A standby instance cannot place orders. After a primary crash, a standby may take over only after lease expiry and a successful full preflight. Never use separate databases for server instances trading the same account.
 
-`PAPER` mode uses local SQLite and does not run the live strategy loop. `TESTNET` is rejected until a dedicated testnet exchange adapter exists.
+`PAPER` mode runs Strategy 1 with a persistent virtual account in local SQLite. The default initial equity is `$10,000` (`PAPER_INITIAL_EQUITY`); an existing paper account keeps its stored starting balance. Paper execution uses signal-close market fills, later-candle OHLC limit/stop/target checks, stop-first same-candle resolution, 0.05% fees per fill, and no slippage/funding model. It does not call private Binance account, position, order, cancel, or user-trade endpoints. `TESTNET` is rejected until a dedicated testnet exchange adapter exists.
 
 ## Risk and exchange handling
 
